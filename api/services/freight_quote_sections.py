@@ -536,7 +536,8 @@ def collapse_calculated_totals(result):
     kept = []
     for item in items:
         owner = totals.get(key(item), {}).get(amount(item.get('unit_price')))
-        if owner is not None and owner is not item and not amount(item.get('quantity') or 0) > 1:
+        quantity = amount(item.get('quantity'))
+        if owner is not None and owner is not item and not (quantity is not None and quantity > 1):
             owner['line_total'] = owner.get('line_total') or str(amount(item.get('unit_price')))
             continue
         kept.append(item)

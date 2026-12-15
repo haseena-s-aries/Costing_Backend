@@ -308,3 +308,15 @@ class CollectionDeliveryLabelTests(SimpleTestCase):
         self.assertEqual([(r['product_name'], r['unit_price'], r['currency']) for r in rows],
                          [('Air Freight (Door to Door) - UK to Panama', '1680', 'AED')])
         self.assertIn({'label': 'Carrier', 'value': 'DHL'}, rows[0]['extra_attributes'])
+
+
+class CalculatedTotalSafetyTests(SimpleTestCase):
+    def test_missing_quantity_does_not_crash_total_collapse(self):
+        from api.services.freight_quote_sections import collapse_calculated_totals
+        result = collapse_calculated_totals({'items': [
+            {'product_name': 'Launch hire', 'unit_price': None, 'line_total': '5876',
+             'quantity': '7.75', 'purchase_date': '2026-04-28', 'currency': 'AED'},
+            {'product_name': 'Crane charge', 'unit_price': None, 'line_total': '1200',
+             'quantity': None, 'purchase_date': '2026-04-28', 'currency': 'AED'},
+        ]})
+        self.assertEqual(len(result['items']), 2)

@@ -176,3 +176,61 @@ def fix_converted_amounts(result, file_bytes):
             item['_currency_from_source_line'] = True
             break
     return result
+
+
+LUMP_SUM_LINE = re.compile(
+    r"(?P<cur>\b[A-Z]{3}\b)\s*(?P<amount>\d[\d,]*(?:\.\d+)?)\s*(?:/-|/=)?\s*"
+    r"(?:for|till|up\s*to|upto)\s+(?:the\s+first\s+)?(?P<n>\d+(?:\.\d+)?)\s*"
+    r"(?P<unit>hrs?|hours?|days?|trips?|shifts?)\b[^\n]{0,20}?\(?\s*(?:lump\s*-?\s*sum|LS)\b",
+    re.I)
+
+
+def fix_split_lump_sums(result, file_bytes):
+    """A price printed as a lump sum for a stated period ("USD 1,600 for
+    08 hrs (lumpsum)") is one price, not period x rate. When a row has that
+    currency, the stated period as quantity and quantity x unit price equal
+    to the lump sum, it becomes one lump-sum row: unit price = the amount,
+    no quantity, unit LS, with the period kept as a detail."""
+    from api.services.freight_quote_sections import pdf_text
+    text = pdf_text(file_bytes)
+    if not text:
+        return result
+    sums = list(LUMP_SUM_LINE.finditer(text))
+    if not sums:
+        return result
+
+    def number(value):
+        try:
+            return Decimal(str(value).replace(',', '').strip())
+        except (InvalidOperation, ValueError):
+            return None
+
+    for item in result.get('items') or []:
+        qty, unit = number(item.get('quantity')), number(item.get('unit_price'))
+        currency = str(item.get('currency') or '').upper()
+        if not qty or not unit or qty <= 1:
+            continue
+        for match in sums:
+            total, period = number(match['amount']), number(match['n'])
+            if (match['cur'].upper() != currency or period != qty or total is None
+                    or abs(qty * unit - total) > Decimal('0.01')):
+                continue
+            word = match['unit'].lower().rstrip('s')
+            word = {'hr': 'hour'}.get(word, word)
+            label = f"{period.normalize():f} {word}{'s' if period != 1 else ''}"
+            item['unit_price'] = str(total)
+            item['line_total'] = str(total)
+            item['quantity'] = None
+            item['uom'] = 'LS'
+            name = str(item.get('product_name') or '')
+            name = re.sub(r"\s*[-–|]\s*for\s+\d+(?:\.\d+)?\s*(?:hrs?|hours?|days?|trips?|shifts?)\b\.?\s*$",
+                          '', name, flags=re.I).strip()
+            if name:
+                item['product_name'] = name
+            attrs = [a for a in item.get('extra_attributes') or []
+                     if str((a or {}).get('label', '')).casefold() != 'lump sum period']
+            attrs.append({'label': 'Lump sum period', 'value': label})
+            item['extra_attributes'] = attrs
+            item['_lump_sum_from_source_line'] = True
+            break
+    return result

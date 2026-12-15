@@ -63,3 +63,19 @@ class LumpSumWithoutUnitPriceTests(TestCase):
              'unit_price': '2400', 'currency': 'EUR', 'supplier_name': 'X', 'purchase_date': '2026-04-28'}])
         self.assertEqual(len(rows), 1)
         self.assertIn('Dubai', rows[0]['product_name'])
+
+
+class LumpSumDuplicateWithPeriodWordingTests(TestCase):
+    TEXT = "HIRE CHARGES FOR WORK BOAT - EUR 2,400/- FOR 12 HRS (LUMPSUM).\n"
+
+    def test_duplicate_found_even_when_name_keeps_period_wording(self):
+        items = [
+            {'product_name': 'HIRE CHARGES FOR WORK BOAT - FOR 12 HRS (LUMPSUM)', 'quantity': 12,
+             'unit_price': None, 'line_total': '2400', 'currency': 'EUR',
+             'supplier_name': 'X', 'purchase_date': '2026-04-28'},
+            {'product_name': 'HIRE CHARGES FOR WORK BOAT - Dubai | First 12 hours, lumpsum', 'quantity': None,
+             'unit_price': '2400', 'currency': 'EUR', 'supplier_name': 'X', 'purchase_date': '2026-04-28'}]
+        with patch('api.services.freight_quote_sections.pdf_text', return_value=self.TEXT):
+            rows = fix_split_lump_sums({'items': items}, b'%PDF')['items']
+        self.assertEqual(len(rows), 1)
+        self.assertIn('Dubai', rows[0]['product_name'])

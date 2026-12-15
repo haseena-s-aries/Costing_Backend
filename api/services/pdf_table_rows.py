@@ -242,8 +242,13 @@ def fix_split_lump_sums(result, file_bytes):
 
     # The same lump sum may already be present as a more detailed row (read
     # straight from the quote text). Keep that one, not both.
+    period_words = {'for', 'hr', 'hrs', 'hour', 'hours', 'day', 'days', 'trip', 'trips',
+                    'shift', 'shifts', 'lumpsum', 'lump', 'sum', 'ls', 'first', 'till', 'upto'}
+
     def words(value):
-        return set(re.findall(r"[a-z0-9]+", str(value or '').casefold()))
+        # the period wording ("FOR 08 HRS", "(LUMPSUM)") is not part of the item
+        return {w for w in re.findall(r"[a-z0-9]+", str(value or '').casefold())
+                if w not in period_words and not w.isdigit()}
 
     items = result.get('items') or []
 

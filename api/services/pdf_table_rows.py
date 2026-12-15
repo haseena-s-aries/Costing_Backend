@@ -207,13 +207,19 @@ def fix_split_lump_sums(result, file_bytes):
 
     for item in result.get('items') or []:
         qty, unit = number(item.get('quantity')), number(item.get('unit_price'))
+        row_total = number(item.get('line_total'))
         currency = str(item.get('currency') or '').upper()
-        if not qty or not unit or qty <= 1:
+        if not qty or qty <= 1 or (not unit and not row_total):
             continue
         for match in sums:
             total, period = number(match['amount']), number(match['n'])
-            if (match['cur'].upper() != currency or period != qty or total is None
-                    or abs(qty * unit - total) > Decimal('0.01')):
+            if match['cur'].upper() != currency or period != qty or total is None:
+                continue
+            # the row's own figures must agree with the printed lump sum:
+            # unit price x period, or a row total with no unit price
+            if unit and abs(qty * unit - total) > Decimal('0.01'):
+                continue
+            if not unit and abs(row_total - total) > Decimal('0.01'):
                 continue
             word = match['unit'].lower().rstrip('s')
             word = {'hr': 'hour'}.get(word, word)
@@ -233,4 +239,28 @@ def fix_split_lump_sums(result, file_bytes):
             item['extra_attributes'] = attrs
             item['_lump_sum_from_source_line'] = True
             break
+
+    # The same lump sum may already be present as a more detailed row (read
+    # straight from the quote text). Keep that one, not both.
+    def words(value):
+        return set(re.findall(r"[a-z0-9]+", str(value or '').casefold()))
+
+    items = result.get('items') or []
+
+    def repeated(item):
+        if not item.get('_lump_sum_from_source_line'):
+            return False
+        mine = words(item.get('product_name'))
+        return any(
+            other is not item and not other.get('_lump_sum_from_source_line')
+            and number(other.get('unit_price')) == number(item.get('unit_price'))
+            and other.get('quantity') in (None, '', 0)
+            and (other.get('currency') or None) == (item.get('currency') or None)
+            and (other.get('supplier_name') or None) == (item.get('supplier_name') or None)
+            and str(other.get('purchase_date') or '') == str(item.get('purchase_date') or '')
+            and mine and mine < words(other.get('product_name'))
+            for other in items)
+
+    if any(repeated(item) for item in items):
+        result['items'] = [item for item in items if not repeated(item)]
     return result

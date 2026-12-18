@@ -42,6 +42,11 @@ GEMINI_MODEL = os.environ.get("GEMINI_MODEL") or "gemini-2.5-flash"
 # Email domains of our own organisation. A price written by one of these
 # senders to a client is our quotation, not a supplier offer. Comma separated;
 # subdomains match.
+# Product matching by spec key (model code, size, voltage...). Items whose specs conflict are never
+# suggested as the same product. When True, a single rule-confirmed match is also linked automatically;
+# when False (default) it is only offered as a suggestion for a reviewer.
+PRODUCT_SPEC_AUTO_MATCH = os.environ.get("PRODUCT_SPEC_AUTO_MATCH", "false").strip().lower() in {"1", "true", "yes"}
+
 INTERNAL_COMPANY_DOMAINS = [
     value.strip().lower()
     for value in (os.environ.get("INTERNAL_COMPANY_DOMAINS") or

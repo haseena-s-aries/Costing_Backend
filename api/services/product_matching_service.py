@@ -1,9 +1,18 @@
 from decimal import Decimal
+from functools import lru_cache
 import re
+from django.conf import settings
 from rapidfuzz import fuzz
 
 from api.models import Product, ProductMatchMethod, ProductMatchStatus, ProductSupplierAlias
 from api.services.product_normalization_service import group_key, normalize_code, normalize_product_text, product_identity_text, sanitize_product_identity
+from api.services.product_spec_key import extract_spec, generic_codes, spec_relation
+
+
+@lru_cache(maxsize=20000)
+def _spec_of(text):
+    return extract_spec(text or "")
+
 
 class ProductMatchingService:
     def match(self, mapped, supplier=None):
@@ -67,12 +76,27 @@ class ProductMatchingService:
                 return self._result(ProductMatchStatus.MATCHED, exact[0], ProductMatchMethod.NORMALIZED_DESCRIPTION, 95, [], key)
             if len(exact) > 1:
                 return self._result(ProductMatchStatus.AMBIGUOUS, None, ProductMatchMethod.AMBIGUOUS, 90, self._suggestions(exact, 90), key)
+            incoming_spec = _spec_of(product_identity)
+            product_texts = {
+                product.id: sanitize_product_identity(product.product_name or product.normalized_description)
+                for product in products
+            }
+            generic = generic_codes(
+                [incoming_spec] + [_spec_of(text) for text in product_texts.values()],
+                ["__incoming__"] + list(product_texts),
+            )
+            spec_matches = []
             scored = []
             for product in products:
                 candidate_text = normalize_product_text(
                     sanitize_product_identity(product.normalized_description
                     or product.product_name)
                 )
+                relation, _ = spec_relation(incoming_spec, _spec_of(product_texts[product.id]), generic)
+                if relation == "conflict":
+                    continue            # another size / voltage / model: never the same product
+                if relation == "match":
+                    spec_matches.append(product)
                 score = fuzz.token_set_ratio(
                     normalized_description,
                     candidate_text,
@@ -80,11 +104,28 @@ class ProductMatchingService:
                 if score >= 85:
                     scored.append((product, score))
             scored.sort(key=lambda item: item[1], reverse=True)
+            if spec_matches:
+                spec_result = self._spec_match_result(spec_matches, scored, key)
+                if spec_result:
+                    return spec_result
             if scored and scored[0][1] >= 95 and (len(scored) == 1 or scored[0][1] - scored[1][1] >= 5):
                 return self._result(ProductMatchStatus.SUGGESTED, None, ProductMatchMethod.FUZZY_DESCRIPTION, scored[0][1], self._suggestions([item[0] for item in scored[:5]], None, scored), key)
             if len(scored) > 1:
                 return self._result(ProductMatchStatus.AMBIGUOUS, None, ProductMatchMethod.AMBIGUOUS, scored[0][1], self._suggestions([item[0] for item in scored[:5]], None, scored), key)
         return self._result(ProductMatchStatus.NEW_PRODUCT, None, ProductMatchMethod.NEW_PRODUCT, 100, [], key)
+
+    def _spec_match_result(self, spec_matches, scored, key):
+        """Products whose spec key confirms the same item (shared model code, or same cable family + size)."""
+        if len(spec_matches) == 1 and getattr(settings, "PRODUCT_SPEC_AUTO_MATCH", False):
+            return self._result(ProductMatchStatus.MATCHED, spec_matches[0], ProductMatchMethod.FUZZY_DESCRIPTION, 90, [], key)
+        status = ProductMatchStatus.SUGGESTED if len(spec_matches) == 1 else ProductMatchStatus.AMBIGUOUS
+        listed = spec_matches[:5]
+        score_map = {product.id: score for product, score in scored}
+        suggestions = [
+            {"product_id": product.id, "product_name": product.product_name, "score": int(max(90, score_map.get(product.id, 0)))}
+            for product in listed
+        ]
+        return self._result(status, None, ProductMatchMethod.FUZZY_DESCRIPTION if status == ProductMatchStatus.SUGGESTED else ProductMatchMethod.AMBIGUOUS, 90, suggestions, key)
 
     def _match_code(self, field, normalized):
         for product in Product.objects.filter(**{f"{field}__isnull": False}, is_active=True)[:1000]:
